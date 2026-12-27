@@ -26,6 +26,6 @@ COPY . .
 RUN mkdir -p /data/downloads \
     && chmod 700 /data /data/downloads
 
-VOLUME ["/data"]
+#VOLUME ["/data"]
 
 CMD ["python", "run.py"]
