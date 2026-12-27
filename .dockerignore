@@ -1,0 +1,7 @@
+.env
+data/
+downloads/
+sessions/
+__pycache__/
+*.sqlite3*
+.venv/

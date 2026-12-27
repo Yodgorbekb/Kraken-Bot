@@ -1,0 +1,22 @@
+# Secrets
+.env
+*.session
+*.session-journal
+sessions/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Runtime data
+downloads/
+logs/
+*.log
+.env.*
+!.env.example
+data/
+*.sqlite3
+*.sqlite3-*
