@@ -20,6 +20,9 @@ current_user_id: ContextVar[int | None] = ContextVar("current_user_id", default=
 # kalit (uz): (ru, en)
 TEXTS: dict[str, tuple[str, str]] = {
     # start, help, obuna
+    "Story yuklash uchun Instagram cookie kerak, hozir faol cookie yo'q. Admin paneldan cookie.txt ni yangilang.": (
+        "Для загрузки Story нужны cookie Instagram, сейчас активных нет. Админ должен обновить cookie.txt.",
+        "Instagram cookies are required for Stories and none are active. The admin needs to update cookie.txt."),
     "<b>TortibOl Bot</b> ga xush kelibsiz!\n\nYouTube, Instagram, Facebook yoki Pinterest media havolasini yuboring.\nTilni o'zgartirish: /lang": (
         "Добро пожаловать в <b>TortibOl Bot</b>!\n\nОтправьте ссылку на медиа из YouTube, Instagram, Facebook или Pinterest.\nСменить язык: /lang",
         "Welcome to <b>TortibOl Bot</b>!\n\nSend a media link from YouTube, Instagram, Facebook or Pinterest.\nChange language: /lang"),
@@ -208,26 +211,37 @@ class CurrentUserMiddleware(BaseMiddleware):
 class TranslateMiddleware(BaseRequestMiddleware):
     """Chiqayotgan har bir xabar, izoh va tugmani tarjima qiladi."""
 
-    def __init__(self, store: LanguageStore) -> None:
+    def __init__(self, store: LanguageStore, bot_username: str = "") -> None:
         self.store = store
+        self.brand = "@" + bot_username.lstrip("@") if bot_username.strip("@ ") else ""
 
     async def __call__(self, make_request, bot, method):
         chat_id = getattr(method, "chat_id", None)
         # Musbat chat_id = shaxsiy chat (navbatdagi ishlar ham shu orqali aniqlanadi).
         user_id = chat_id if isinstance(chat_id, int) and chat_id > 0 else current_user_id.get()
         lang = await self.store.get(user_id) if user_id else "uz"
-        if lang != "uz":
-            update = {}
-            for field in ("text", "caption"):
-                value = getattr(method, field, None)
-                if isinstance(value, str):
-                    update[field] = translate(value, lang)
-            markup = getattr(method, "reply_markup", None)
-            if isinstance(markup, InlineKeyboardMarkup):
-                update["reply_markup"] = InlineKeyboardMarkup(inline_keyboard=[
-                    [button.model_copy(update={"text": translate(button.text, lang)}) for button in row]
-                    for row in markup.inline_keyboard
-                ])
-            if update:
-                method = method.model_copy(update=update)
+        def render(value: str) -> str:
+            value = translate(value, lang)
+            if self.brand:
+                for old, new in (
+                    ("TortibOl Botdan", f"{self.brand} botidan"),
+                    ("TortibOl Bot", self.brand),
+                    ("TortibOl |", f"{self.brand} |"),
+                ):
+                    value = value.replace(old, new)
+            return value
+
+        update = {}
+        for field in ("text", "caption"):
+            value = getattr(method, field, None)
+            if isinstance(value, str) and render(value) != value:
+                update[field] = render(value)
+        markup = getattr(method, "reply_markup", None)
+        if lang != "uz" and isinstance(markup, InlineKeyboardMarkup):
+            update["reply_markup"] = InlineKeyboardMarkup(inline_keyboard=[
+                [button.model_copy(update={"text": translate(button.text, lang)}) for button in row]
+                for row in markup.inline_keyboard
+            ])
+        if update:
+            method = method.model_copy(update=update)
         return await make_request(bot, method)

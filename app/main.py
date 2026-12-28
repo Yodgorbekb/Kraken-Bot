@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+import os
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -17,6 +19,8 @@ from app.handlers.downloads import register_handlers
 from app.handlers.language import register_language_router, set_bot_commands
 from app.i18n import CurrentUserMiddleware, LanguageStore, TranslateMiddleware
 from app.handlers.facebook import register_facebook_router
+from app.handlers.youtube_admin import register_youtube_admin_router
+from app.services.youtube_cookies import YouTubeCookieManager
 from app.handlers.pinterest import register_pinterest_router
 from app.services.download_queue import DownloadQueue
 from app.services.facebook_cookies import FacebookCookieManager
@@ -68,6 +72,7 @@ async def main() -> None:
     pending_jobs = PendingJobs(settings.database_path)
     instagram_cookies = InstagramCookieManager(settings, database)
     facebook_cookies = FacebookCookieManager(settings, database)
+    youtube_cookies = YouTubeCookieManager(settings, database)
     userbot = UserbotDelivery(settings, database)
     download_queue = DownloadQueue(
         workers=settings.download_workers,
@@ -81,9 +86,13 @@ async def main() -> None:
         session=AiohttpSession(timeout=300),
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
+    # BOT_USERNAME berilmagan bo'lsa (masalan serverda), username Telegram'dan olinadi.
+    if not os.getenv("BOT_USERNAME", "").strip():
+        me = await bot.get_me()
+        settings = replace(settings, bot_username=f"@{me.username}")
     dispatcher = Dispatcher(storage=MemoryStorage())
     languages = LanguageStore(database)
-    bot.session.middleware(TranslateMiddleware(languages))
+    bot.session.middleware(TranslateMiddleware(languages, settings.bot_username))
     bot.session.middleware(FloodRetryMiddleware())
     dispatcher.update.outer_middleware(CurrentUserMiddleware())
     dispatcher.include_router(register_language_router(languages))
@@ -100,6 +109,9 @@ async def main() -> None:
         register_facebook_router(settings, database, facebook_cookies)
     )
     dispatcher.include_router(
+        register_youtube_admin_router(settings, database, youtube_cookies)
+    )
+    dispatcher.include_router(
         register_pinterest_router(settings, userbot, download_queue, database)
     )
     dispatcher.include_router(
@@ -110,6 +122,7 @@ async def main() -> None:
             database,
             instagram_cookies=instagram_cookies,
             facebook_cookies=facebook_cookies,
+            youtube_cookies=youtube_cookies,
         )
     )
 

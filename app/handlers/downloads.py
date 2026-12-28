@@ -7,6 +7,7 @@ import re
 import secrets
 import shutil
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from aiogram import F, Router
@@ -36,6 +37,7 @@ from app.services.instagram import (
     is_instagram_url,
 )
 from app.services.instagram_cookies import InstagramCookieManager
+from app.services.youtube_cookies import YouTubeCookieManager
 from app.services.subscription import build_subscription_keyboard, check_user_subscription
 from app.services.userbot_delivery import RecipientNotKnown, UserbotDelivery, UserbotNotReady
 import json
@@ -280,6 +282,10 @@ def _instagram_caption(info: InstagramInfo) -> str:
         f"📦 Media elementlari: {info.item_count}\n"
         "⏳ Media avtomatik yuklanmoqda..."
     )
+
+
+def _youtube_cookiefile(manager: YouTubeCookieManager | None):
+    return manager.cookiefile() if manager is not None else nullcontext()
 
 
 def _cleanup(media: DownloadedMedia | InstagramDownloadedMedia | None) -> None:
@@ -599,6 +605,7 @@ def register_handlers(
     database: Database,
     instagram_cookies: InstagramCookieManager | None = None,
     facebook_cookies: FacebookCookieManager | None = None,
+    youtube_cookies: YouTubeCookieManager | None = None,
 ) -> Router:
     router = Router(name="downloads")
     pending_youtube: dict[str, PendingYouTubeRequest] = {}
@@ -734,6 +741,12 @@ def register_handlers(
                         await status.stop(public_msg)
                         return
                 await database.finish_download(db_id, "failed", str(exc))
+                if not used_cookie_for_download and info.content_type in {"Story", "Highlight"}:
+                    await status.stop(
+                        "Story yuklash uchun Instagram cookie kerak, hozir faol cookie yo'q. "
+                        "Admin paneldan cookie.txt ni yangilang."
+                    )
+                    return
                 await status.stop(str(exc))
             except InstagramDownloadError as exc:
                 await database.finish_download(db_id, "failed", str(exc))
@@ -813,11 +826,13 @@ def register_handlers(
         await metadata_semaphore.acquire()
         try:
             if is_youtube_url(url):
-                info = await asyncio.to_thread(
-                    inspect_youtube_url,
-                    url,
-                    settings.max_duration_minutes,
-                )
+                async with _youtube_cookiefile(youtube_cookies) as yt_cookie:
+                    info = await asyncio.to_thread(
+                        inspect_youtube_url,
+                        url,
+                        settings.max_duration_minutes,
+                        yt_cookie,
+                    )
                 token = _store_youtube_request(
                     pending_youtube,
                     message.from_user.id,
@@ -1006,21 +1021,24 @@ def register_handlers(
             try:
                 await database.finish_download(db_id, "running")
                 await status.edit_text("YouTube media yuklanmoqda...")
-                if kind == VIDEO_ACTION:
-                    media = await asyncio.to_thread(
-                        download_youtube_video,
-                        request.url,
-                        height,
-                        settings.download_dir,
-                        settings.max_download_mb,
-                    )
-                else:
-                    media = await asyncio.to_thread(
-                        download_youtube_audio,
-                        request.url,
-                        settings.download_dir,
-                        settings.max_download_mb,
-                    )
+                async with _youtube_cookiefile(youtube_cookies) as yt_cookie:
+                    if kind == VIDEO_ACTION:
+                        media = await asyncio.to_thread(
+                            download_youtube_video,
+                            request.url,
+                            height,
+                            settings.download_dir,
+                            settings.max_download_mb,
+                            yt_cookie,
+                        )
+                    else:
+                        media = await asyncio.to_thread(
+                            download_youtube_audio,
+                            request.url,
+                            settings.download_dir,
+                            settings.max_download_mb,
+                            yt_cookie,
+                        )
                 await status.edit_text("Telegram'ga yuborilmoqda...")
                 await _deliver_youtube(
                     target,

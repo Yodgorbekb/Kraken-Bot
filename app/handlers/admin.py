@@ -65,6 +65,7 @@ def _home_keyboard():
     builder.button(text="🤖 Telegram Userbot", callback_data="adm:userbot")
     builder.button(text="📸 Instagramni sozlash", callback_data="adm:instagram")
     builder.button(text="📘 Facebook'ni sozlash", callback_data="adm:fb")
+    builder.button(text="▶️ YouTube'ni sozlash", callback_data="adm:yt")
     builder.button(text="📢 Reklama tarqatish", callback_data="adm:broadcast")
     builder.adjust(2)
     return builder.as_markup()
@@ -204,6 +205,7 @@ def build_admin_router(
         & (F.data != "adm:broadcast_confirm")
         & (F.data != "adm:broadcast_cancel")
         & ~F.data.startswith("adm:fb")
+        & ~F.data.startswith("adm:yt")
     )
     async def admin_callbacks(callback: CallbackQuery, state: FSMContext) -> None:
         if not await allowed(callback.from_user.id):

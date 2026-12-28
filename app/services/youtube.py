@@ -192,7 +192,8 @@ def _extract_info_with_fallback(url: str, cookie_file: str | None) -> dict:
         ("web", None),
     ]
     if cookie_file:
-        clients.append(("web", cookie_file))
+        # Serverda anonim so'rovlar bloklanadi: avval cookie bilan urinamiz.
+        clients[:0] = [(None, cookie_file), ("web", cookie_file)]
 
     last_exc: Exception | None = None
     for client, cfile in clients:
@@ -340,7 +341,8 @@ def download_youtube_video(
         ("web", None),
     ]
     if resolved_cookie:
-        attempts.append(("web", resolved_cookie))
+        # Serverda anonim so'rovlar bloklanadi: avval cookie bilan urinamiz.
+        attempts[:0] = [(None, resolved_cookie), ("web", resolved_cookie)]
 
     last_exc: Exception | None = None
     for client, cfile in attempts:
@@ -414,7 +416,8 @@ def download_youtube_audio(
         ("web", None),
     ]
     if resolved_cookie:
-        attempts.append(("web", resolved_cookie))
+        # Serverda anonim so'rovlar bloklanadi: avval cookie bilan urinamiz.
+        attempts[:0] = [(None, resolved_cookie), ("web", resolved_cookie)]
 
     last_exc: Exception | None = None
     for client, cfile in attempts:
