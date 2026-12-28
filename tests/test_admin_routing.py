@@ -9,7 +9,7 @@ from app.config import Settings
 from app.database import Database
 from app.handlers.admin import _home_keyboard, _management_keyboard, build_admin_router
 from app.services.download_queue import DownloadQueue
-from app.services.userbot_delivery import UserbotDelivery
+from app.services.bot_api_delivery import BotAPIDelivery
 
 
 class AdminRoutingTests(unittest.IsolatedAsyncioTestCase):
@@ -23,7 +23,7 @@ class AdminRoutingTests(unittest.IsolatedAsyncioTestCase):
         )
         self.database = Database(Path(self.tmp.name) / "admin.sqlite3")
         await self.database.connect()
-        self.userbot = UserbotDelivery(self.settings, self.database)
+        self.delivery = BotAPIDelivery(SimpleNamespace(), self.settings)
         self.queue = DownloadQueue(
             workers=1,
             download_dir=Path(self.tmp.name),
@@ -32,7 +32,7 @@ class AdminRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.router = build_admin_router(
             self.settings,
             self.database,
-            self.userbot,
+            self.delivery,
             self.queue,
         )
 
@@ -52,15 +52,15 @@ class AdminRoutingTests(unittest.IsolatedAsyncioTestCase):
                     matches.append(index)
             self.assertEqual(matches, [expected_index])
 
-    async def test_home_keyboard_includes_both_account_integration_sections(self):
+    async def test_home_keyboard_includes_local_bot_api_section(self):
         markup = _home_keyboard()
         labels = [
             button.text
             for row in markup.inline_keyboard
             for button in row
         ]
-        self.assertIn("🤖 Telegram Userbot", labels)
-        self.assertIn("📸 Instagram public downloader", labels)
+        self.assertIn("📡 Local Bot API server", labels)
+        self.assertIn("📸 Instagramni sozlash", labels)
 
     async def test_management_keyboard_hides_admin_creation_for_non_owner(self):
         markup = _management_keyboard(False)

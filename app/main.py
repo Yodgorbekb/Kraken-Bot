@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
@@ -28,7 +29,7 @@ from app.services.instagram_cookies import (
     InstagramCookieManager,
     cleanup_stale_cookie_files,
 )
-from app.services.userbot_delivery import UserbotDelivery
+from app.services.bot_api_delivery import BotAPIDelivery
 from app.services.flood_retry import FloodRetryMiddleware
 from app.services.pending_jobs import PendingJobs
 
@@ -48,6 +49,16 @@ async def main() -> None:
 
     database = Database(settings.database_path)
     await database.connect()
+
+    # This release no longer uses a Telethon user session. Remove only the
+    # legacy encrypted session/account metadata; all user and bot settings stay intact.
+    legacy_userbot_session = await database.get_setting("telegram_userbot.session.v2", "")
+    legacy_userbot_name = await database.get_setting("telegram_userbot.username", "")
+    if legacy_userbot_session or legacy_userbot_name:
+        await database.delete_setting("telegram_userbot.session.v2")
+        await database.delete_setting("telegram_userbot.username")
+        logging.info("Removed obsolete Telegram userbot session data from the database.")
+
     recovered = await database.recover_stale_downloads()
     if recovered:
         logging.warning("Recovered %s stale download records from the previous process.", recovered)
@@ -73,7 +84,6 @@ async def main() -> None:
     instagram_cookies = InstagramCookieManager(settings, database)
     facebook_cookies = FacebookCookieManager(settings, database)
     youtube_cookies = YouTubeCookieManager(settings, database)
-    userbot = UserbotDelivery(settings, database)
     download_queue = DownloadQueue(
         workers=settings.download_workers,
         download_dir=settings.download_dir,
@@ -81,15 +91,48 @@ async def main() -> None:
         storage_wait_seconds=settings.download_wait_seconds,
         pending=pending_jobs,
     )
+    if settings.local_bot_api_url:
+        api_server = TelegramAPIServer.from_base(
+            settings.local_bot_api_url,
+            is_local=True,
+        )
+        bot_session = AiohttpSession(api=api_server, timeout=1800)
+        logging.info("Using Local Bot API server at %s", settings.local_bot_api_url)
+    else:
+        bot_session = AiohttpSession(timeout=300)
+        logging.warning(
+            "LOCAL_BOT_API_URL is not set. Files above the standard Bot API limit cannot be delivered."
+        )
+
     bot = Bot(
         token=settings.bot_token,
-        session=AiohttpSession(timeout=300),
+        session=bot_session,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
-    # BOT_USERNAME berilmagan bo'lsa (masalan serverda), username Telegram'dan olinadi.
+    # Verify the selected Bot API endpoint at startup. Compose may start the
+    # bot container just before the Local Bot API HTTP listener becomes ready.
+    attempts = 20 if settings.local_bot_api_url else 1
+    me = None
+    for attempt in range(attempts):
+        try:
+            me = await bot.get_me()
+            break
+        except Exception:
+            if attempt + 1 >= attempts:
+                await bot.session.close()
+                raise
+            logging.warning(
+                "Bot API endpoint is not ready yet (%s/%s); retrying...",
+                attempt + 1,
+                attempts,
+            )
+            await asyncio.sleep(3)
+    if me is None:
+        raise RuntimeError("Telegram Bot API endpoint could not be initialized.")
+
     if not os.getenv("BOT_USERNAME", "").strip():
-        me = await bot.get_me()
         settings = replace(settings, bot_username=f"@{me.username}")
+    delivery = BotAPIDelivery(bot, settings)
     dispatcher = Dispatcher(storage=MemoryStorage())
     languages = LanguageStore(database)
     bot.session.middleware(TranslateMiddleware(languages, settings.bot_username))
@@ -100,7 +143,7 @@ async def main() -> None:
         build_admin_router(
             settings,
             database,
-            userbot,
+            delivery,
             download_queue,
             instagram_cookies=instagram_cookies,
         )
@@ -112,12 +155,12 @@ async def main() -> None:
         register_youtube_admin_router(settings, database, youtube_cookies)
     )
     dispatcher.include_router(
-        register_pinterest_router(settings, userbot, download_queue, database)
+        register_pinterest_router(settings, delivery, download_queue, database)
     )
     dispatcher.include_router(
         register_handlers(
             settings,
-            userbot,
+            delivery,
             download_queue,
             database,
             instagram_cookies=instagram_cookies,
@@ -127,15 +170,13 @@ async def main() -> None:
     )
 
     try:
-        await userbot.start()
         await download_queue.start()
         await bot.delete_webhook(drop_pending_updates=True)
         logging.info(
-            "TortibOl Bot started. workers=%s queue=unbounded metadata_workers=%s userbot_enabled=%s userbot_ready=%s",
+            "TortibOl Bot started. workers=%s queue=unbounded metadata_workers=%s local_bot_api_configured=%s",
             settings.download_workers,
             settings.metadata_workers,
-            settings.userbot_enabled,
-            userbot.ready,
+            delivery.ready,
         )
         await set_bot_commands(bot)
         restored = await pending_jobs.restore(bot, dispatcher)
@@ -145,7 +186,6 @@ async def main() -> None:
     finally:
         for close_coro in (
             download_queue.close(),
-            userbot.close(),
             bot.session.close(),
         ):
             try:

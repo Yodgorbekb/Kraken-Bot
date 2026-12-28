@@ -29,6 +29,9 @@ TEXTS: dict[str, tuple[str, str]] = {
     "YouTube havolasida sifat tanlaysiz. Instagram, Facebook va Pinterest media avtomatik yuklanadi. Til: /lang": (
         "Для ссылок YouTube вы выбираете качество. Медиа из Instagram, Facebook и Pinterest загружается автоматически. Язык: /lang",
         "For YouTube links you choose the quality. Instagram, Facebook and Pinterest media downloads automatically. Language: /lang"),
+    "Tilni tanlang (ixtiyoriy). Tanlamasangiz, standart til English bo'ladi.": (
+        "Выберите язык (необязательно). Если пропустить, языком по умолчанию будет English.",
+        "Choose a language (optional). If you skip, English will be used by default."),
     "YouTube, Instagram, Facebook yoki Pinterest havolasini yuboring.": (
         "Отправьте ссылку YouTube, Instagram, Facebook или Pinterest.",
         "Send a YouTube, Instagram, Facebook or Pinterest link."),
@@ -64,27 +67,30 @@ TEXTS: dict[str, tuple[str, str]] = {
     "Pinterest media yuklanmoqda...": ("Загружаю с Pinterest...", "Downloading from Pinterest..."),
     "Telegram'ga yuborilmoqda...": ("Отправляю в Telegram...", "Sending to Telegram..."),
     "✅ Katta fayl yuborildi.": ("✅ Большой файл отправлен.", "✅ The large file has been sent."),
+    "Katta fayl yuborish uchun Local Bot API server sozlanmagan yoki fayl limiti oshgan.": (
+        "Local Bot API не настроен или превышен лимит размера файла.",
+        "Local Bot API is not configured or the file exceeds its size limit."),
+    "Katta Instagram faylini yuborish uchun Local Bot API server sozlanmagan yoki fayl hajmi belgilangan limitdan oshgan.": (
+        "Local Bot API не настроен или превышен лимит размера Instagram-файла.",
+        "Local Bot API is not configured or the Instagram file exceeds its size limit."),
+    "Katta Facebook faylini yuborish uchun Local Bot API server sozlanmagan yoki fayl hajmi belgilangan limitdan oshgan.": (
+        "Local Bot API не настроен или превышен лимит размера Facebook-файла.",
+        "Local Bot API is not configured or the Facebook file exceeds its size limit."),
+    "Katta Pinterest faylini yuborish uchun Local Bot API server sozlanmagan yoki fayl hajmi belgilangan limitdan oshgan.": (
+        "Local Bot API не настроен или превышен лимит размера Pinterest-файла.",
+        "Local Bot API is not configured or the Pinterest file exceeds its size limit."),
+    "Telegram Local Bot API orqali media yuborilmadi. Server holati va fayl hajmini tekshiring.": (
+        "Не удалось отправить медиа через Local Bot API. Проверьте сервер и размер файла.",
+        "Could not send media through Local Bot API. Check the server and file size."),
     "Bu platforma hozircha qo'llab-quvvatlanmaydi.": ("Эта платформа пока не поддерживается.", "This platform is not supported yet."),
     "Havolani tekshirishda xatolik yuz berdi. Keyinroq qayta urinib ko'ring.": ("Не удалось проверить ссылку. Попробуйте позже.", "Could not check the link. Try again later."),
-    # umumiy xatolar, navbat, userbot
+    # umumiy xatolar va navbat
     "Yuklashda xatolik yuz berdi. Qayta urinib ko'ring.": ("Ошибка загрузки. Попробуйте ещё раз.", "Download failed. Please try again."),
     "Yuklashda xatolik yuz berdi.": ("Ошибка загрузки.", "Download failed."),
     "Yuklash xizmati qayta ishga tushirilmoqda.": ("Сервис загрузки перезапускается.", "The download service is restarting."),
     "Diskda yetarli bo'sh joy yo'q. Vaqtinchalik fayllarni tozalang yoki MAX_DOWNLOAD_MB/MIN_FREE_DISK_MB qiymatlarini tekshiring.": (
         "На сервере не хватает места. Попробуйте позже.", "The server is low on disk space. Try again later."),
     "Disk bo'sh joyini tekshirib bo'lmadi.": ("Не удалось проверить место на диске.", "Could not check free disk space."),
-    "Katta faylni yuborishdan oldin yordamchi akkaunt bilan suhbatni boshlash kerak.": (
-        "Чтобы получить большой файл, сначала напишите вспомогательному аккаунту.", "To receive a large file, first start a chat with the helper account."),
-    "Katta fayl yuborish uchun Userbot akkaunti tayyor emas.": ("Аккаунт для больших файлов не готов.", "The account for large files is not ready."),
-    "Katta Instagram faylini yuborish uchun Userbot akkaunti tayyor emas yoki foydalanuvchi yordamchi akkaunt bilan suhbatni boshlamagan.": (
-        "Не удалось отправить большой файл Instagram: вспомогательный аккаунт не готов или вы ему не писали.",
-        "Could not send the large Instagram file: the helper account is not ready or you have not started a chat with it."),
-    "Katta Facebook faylini yuborish uchun Userbot akkaunti tayyor emas yoki foydalanuvchi yordamchi akkaunt bilan suhbatni boshlamagan.": (
-        "Не удалось отправить большой файл Facebook: вспомогательный аккаунт не готов или вы ему не писали.",
-        "Could not send the large Facebook file: the helper account is not ready or you have not started a chat with it."),
-    "Katta Pinterest faylini yuborish uchun Userbot akkaunti tayyor emas yoki foydalanuvchi yordamchi akkaunt bilan suhbatni boshlamagan.": (
-        "Не удалось отправить большой файл Pinterest: вспомогательный аккаунт не готов или вы ему не писали.",
-        "Could not send the large Pinterest file: the helper account is not ready or you have not started a chat with it."),
     # Instagram
     "Instagram postidan yuboriladigan media topilmadi.": ("В посте Instagram не найдено медиа.", "No media found in the Instagram post."),
     "Admin paneldan yangi cookie.txt yuklang.": ("Загрузите новый cookie.txt в админ-панели.", "Upload a new cookie.txt in the admin panel."),
@@ -188,10 +194,17 @@ class LanguageStore:
 
     async def get(self, user_id: int) -> str:
         if user_id not in self._cache:
-            self._cache[user_id] = await self.database.get_setting(f"lang:{user_id}", "uz")
+            saved = await self.database.get_setting(f"lang:{user_id}", "")
+            self._cache[user_id] = saved if saved in LANGUAGES else "en"
         return self._cache[user_id]
 
+    async def is_selected(self, user_id: int) -> bool:
+        saved = await self.database.get_setting(f"lang:{user_id}", "")
+        return saved in LANGUAGES
+
     async def set(self, user_id: int, lang: str) -> None:
+        if lang not in LANGUAGES:
+            raise ValueError("Unsupported language code")
         await self.database.set_setting(f"lang:{user_id}", lang)
         self._cache[user_id] = lang
 
@@ -219,7 +232,7 @@ class TranslateMiddleware(BaseRequestMiddleware):
         chat_id = getattr(method, "chat_id", None)
         # Musbat chat_id = shaxsiy chat (navbatdagi ishlar ham shu orqali aniqlanadi).
         user_id = chat_id if isinstance(chat_id, int) and chat_id > 0 else current_user_id.get()
-        lang = await self.store.get(user_id) if user_id else "uz"
+        lang = await self.store.get(user_id) if user_id else "en"
         def render(value: str) -> str:
             value = translate(value, lang)
             if self.brand:

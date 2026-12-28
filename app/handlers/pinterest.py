@@ -20,7 +20,7 @@ from app.services.pinterest import (
     PinterestInfo,
     download_pinterest_media,
 )
-from app.services.userbot_delivery import RecipientNotKnown, UserbotDelivery, UserbotNotReady
+from app.services.bot_api_delivery import BotAPIDelivery, BotAPIDeliveryError
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ async def _deliver_pinterest(
     info: PinterestInfo,
     recipient_id: int,
     settings: Settings,
-    userbot: UserbotDelivery,
+    delivery: BotAPIDelivery,
 ) -> int:
     sent = 0
     total = len(media.paths)
@@ -61,17 +61,17 @@ async def _deliver_pinterest(
 
         if size_mb > settings.bot_upload_limit_mb:
             try:
-                await userbot.send_file(
+                await delivery.send_file(
                     recipient_id,
                     path,
                     _with_signature(caption, settings),
                 )
                 sent += 1
                 continue
-            except (RecipientNotKnown, UserbotNotReady) as exc:
+            except BotAPIDeliveryError as exc:
                 raise PinterestDownloadError(
-                    "Katta Pinterest faylini yuborish uchun Userbot akkaunti tayyor emas "
-                    "yoki foydalanuvchi yordamchi akkaunt bilan suhbatni boshlamagan."
+                    "Katta Pinterest faylini yuborish uchun Local Bot API server sozlanmagan "
+                    "yoki fayl hajmi belgilangan limitdan oshgan."
                 ) from exc
 
         if ext in IMAGE_EXTENSIONS and size_mb <= 9:
@@ -105,7 +105,7 @@ async def queue_pinterest_download(
     info: PinterestInfo,
     *,
     settings: Settings,
-    userbot: UserbotDelivery,
+    delivery: BotAPIDelivery,
     download_queue: DownloadQueue,
     database: Database,
 ) -> None:
@@ -168,7 +168,7 @@ async def queue_pinterest_download(
                 info,
                 user_id,
                 settings,
-                userbot,
+                delivery,
             )
             if sent == 0:
                 raise PinterestDownloadError("Pinterest havolasidan yuboriladigan media topilmadi.")
@@ -208,7 +208,7 @@ async def queue_pinterest_download(
 
 def register_pinterest_router(
     settings: Settings,
-    userbot: UserbotDelivery,
+    delivery: BotAPIDelivery,
     download_queue: DownloadQueue,
     database: Database,
 ) -> Router:

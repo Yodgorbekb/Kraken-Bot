@@ -30,7 +30,7 @@ from app.services.instagram_cookies import (
     MAX_COOKIE_BYTES,
     render_cookie_status_html,
 )
-from app.services.userbot_delivery import UserbotDelivery, UserbotLoginError
+from app.services.bot_api_delivery import BotAPIDelivery
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +39,6 @@ class AdminFlow(StatesGroup):
     add_admin = State()
     add_channel = State()
     broadcast_post = State()
-    userbot_phone = State()
-    userbot_code = State()
-    userbot_password = State()
     cobalt_url = State()
     instagram_cookie = State()
 
@@ -62,7 +59,7 @@ def _home_keyboard():
     builder.button(text="📥 Yuklashlar", callback_data="adm:downloads")
     builder.button(text="🛡 Admin boshqaruvi", callback_data="adm:management")
     builder.button(text="📣 Majburiy obuna", callback_data="adm:subscription")
-    builder.button(text="🤖 Telegram Userbot", callback_data="adm:userbot")
+    builder.button(text="📡 Local Bot API server", callback_data="adm:local_api")
     builder.button(text="📸 Instagramni sozlash", callback_data="adm:instagram")
     builder.button(text="📘 Facebook'ni sozlash", callback_data="adm:fb")
     builder.button(text="▶️ YouTube'ni sozlash", callback_data="adm:yt")
@@ -105,7 +102,7 @@ def _subscription_keyboard(enabled: bool):
 def build_admin_router(
     settings: Settings,
     database: Database,
-    userbot: UserbotDelivery,
+    delivery: BotAPIDelivery,
     queue: DownloadQueue,
     instagram_cookies: InstagramCookieManager | None = None,
 ) -> Router:
@@ -126,6 +123,14 @@ def build_admin_router(
             "Kerakli bo'limni tanlang:",
             reply_markup=_home_keyboard(),
         )
+
+    async def delete_sensitive_message(message: Message) -> None:
+        """Best-effort removal of secret upload messages from private chats."""
+        try:
+            await message.delete()
+        except Exception:
+            # Do not log message contents; cookie files may be sensitive.
+            pass
 
     def _instagram_keyboard(has_cookie: bool):
         builder = InlineKeyboardBuilder()
@@ -436,92 +441,22 @@ def build_admin_router(
             )
             return
 
-        elif action == "userbot":
-            state_text = "🟢 Ulangan" if userbot.ready else (
-                "🟠 Login qilinmagan" if userbot.credentials_ready else "🔴 API sozlamalari yo'q"
-            )
-            username = f"@{html.escape(userbot.username)}" if userbot.username else "—"
+        elif action == "local_api":
+            configured = delivery.ready
+            state_text = "🟢 URL sozlangan" if configured else "🔴 URL sozlanmagan"
             builder = InlineKeyboardBuilder()
-            builder.button(
-                text="🔐 Telegram akkauntni ulash / qayta login",
-                callback_data="adm:userbot_login",
-            )
-            builder.button(text="🔄 Holatni yangilash", callback_data="adm:userbot")
-            if userbot.ready:
-                builder.button(text="🚪 Telegram akkauntdan chiqish", callback_data="adm:userbot_logout")
+            builder.button(text="🔄 Holatni yangilash", callback_data="adm:local_api")
             builder.button(text="⬅️ Asosiy menyu", callback_data="adm:home")
             builder.adjust(1)
             await edit_or_send(
                 message,
-                "<b>🤖 Telegram Userbot boshqaruvi</b>\n\n"
+                "<b>📡 Local Bot API server</b>\n\n"
                 f"<b>Holat:</b> {state_text}\n"
-                f"<b>Akkaunt:</b> {username}\n"
-                f"<b>Telegram ID:</b> <code>{userbot.user_id or '—'}</code>\n"
-                f"<b>API ID:</b> {'sozlangan' if settings.userbot_api_id else 'yo‘q'}\n"
-                f"<b>API HASH:</b> {'sozlangan' if settings.userbot_api_hash else 'yo‘q'}\n"
-                f"<b>Katta fayl limiti:</b> {settings.userbot_max_file_mb} MB\n\n"
-                "Login uchun telefon raqam, Telegram yuborgan tasdiqlash kodi va kerak bo'lsa 2FA parolini "
-                "shu shaxsiy chatda ketma-ket kiriting. Maxfiy xabarlar qabul qilingach o'chiriladi. "
-                "Sessiya shifrlanib server bazasida saqlanadi.",
+                f"<b>Server manzili:</b> {'sozlangan' if configured else 'kiritilmagan'}\n"
+                f"<b>Katta fayl limiti:</b> {settings.local_bot_api_max_upload_mb} MB\n\n"
+                "Bu usul Telegram user akkauntini talab qilmaydi. Botning o'zi Local Bot API orqali "
+                "media yuboradi. Serverni ishga tushiring va .env faylida LOCAL_BOT_API_URL ni belgilang.",
                 builder.as_markup(),
-            )
-
-        elif action == "userbot_login":
-            if not await owner_only(callback.from_user.id):
-                await callback.answer("Telegram akkauntini faqat owner ulashi mumkin.", show_alert=True)
-                return
-            if message.chat.type != ChatType.PRIVATE:
-                await callback.answer("Loginni bot bilan shaxsiy chatda bajaring.", show_alert=True)
-                return
-            if not userbot.credentials_ready:
-                await callback.answer("USERBOT_API_ID va USERBOT_API_HASH .env faylida kerak.", show_alert=True)
-                return
-            await state.clear()
-            await state.set_state(AdminFlow.userbot_phone)
-            await edit_or_send(
-                message,
-                "<b>Telegram Userbot login</b>\n\n"
-                "Akkaunt telefon raqamini xalqaro formatda yuboring.\n"
-                "Masalan: <code>+998901234567</code>\n\n"
-                "Keyingi bosqichda Telegram yuborgan tasdiqlash kodi so'raladi. "
-                "Bu bosqichni faqat shaxsiy chatda bajaring.",
-                _back_keyboard("userbot"),
-            )
-
-        elif action == "userbot_logout":
-            if not await owner_only(callback.from_user.id):
-                await callback.answer("Faqat owner akkauntni uzishi mumkin.", show_alert=True)
-                return
-            await userbot.logout()
-            await callback.answer("Telegram Userbot sessiyasi uzildi.")
-            await edit_or_send(
-                message,
-                "🚪 Telegram Userbot akkaunti uzildi va saqlangan shifrlangan sessiya o'chirildi.",
-                _back_keyboard("userbot"),
-            )
-            return
-
-        elif action == "userbot_reconnect":
-            await callback.answer("Userbot ulanmoqda...")
-            await userbot.close()
-            await userbot.start()
-            await message.answer(
-                "🟢 Userbot ulandi." if userbot.ready
-                else "🔴 Userbot ulanmagan. Login bo'limini tekshiring."
-            )
-            return
-
-        elif action == "userbot_help":
-            await edit_or_send(
-                message,
-                "<b>Telegram Userbot login</b>\n\n"
-                "1. Telegram akkaunt telefon raqamini kiriting.\n"
-                "2. Telegram yuborgan kodni shu shaxsiy chatga yuboring.\n"
-                "3. 2FA yoqilgan bo'lsa, keyingi xabarda parolni kiriting.\n"
-                "4. Sessiya muvaffaqiyatli bo'lsa shifrlanib bazaga yoziladi.\n\n"
-                "Telefon, tasdiqlash kodi va 2FA parolini faqat owner so'rovi qabul qiladi. "
-                "Ular logga yozilmaydi va qabul qilingach Telegram xabari o'chiriladi.",
-                _back_keyboard("userbot"),
             )
 
         elif action == "instagram":
@@ -730,7 +665,6 @@ def build_admin_router(
             )
 
         elif action == "cancel":
-            await userbot.cancel_login()
             await state.clear()
             await edit_or_send(
                 message,
@@ -739,120 +673,6 @@ def build_admin_router(
             )
 
         await callback.answer()
-
-    async def delete_sensitive_message(message: Message) -> None:
-        try:
-            await message.delete()
-        except Exception:
-            # Never log message text; the Telegram message may contain a secret.
-            pass
-
-    async def account_login_owner(message: Message, state: FSMContext) -> bool:
-        if not message.from_user or not await owner_only(message.from_user.id):
-            await state.clear()
-            return False
-        if message.chat.type != ChatType.PRIVATE:
-            await delete_sensitive_message(message)
-            await state.clear()
-            return False
-        return True
-
-    @router.message(AdminFlow.cobalt_url, F.text & ~F.text.startswith("/"))
-    async def receive_cobalt_url(message: Message, state: FSMContext) -> None:
-        if not message.from_user or not await owner_only(message.from_user.id):
-            await state.clear()
-            return
-        value = (message.text or "").strip().rstrip("/")
-        try:
-            await test_cobalt_instance(value, settings.cobalt_api_key)
-        except CobaltError as exc:
-            await message.answer(
-                f"❌ {html.escape(str(exc))}\n"
-                "URL'ni qayta yuboring yoki /cancel yozing."
-            )
-            return
-        await database.set_setting("cobalt_api_url", value)
-        await state.clear()
-        await message.answer(
-            "✅ Cobalt serveri javob berdi va URL saqlandi. "
-            "Instagram bo'limida holatni tekshirishingiz mumkin."
-        )
-
-    @router.message(AdminFlow.userbot_phone, F.text & ~F.text.startswith("/"))
-    async def receive_userbot_phone(message: Message, state: FSMContext) -> None:
-        if not await account_login_owner(message, state):
-            return
-        phone = message.text or ""
-        await delete_sensitive_message(message)
-        try:
-            await userbot.begin_login(phone)
-        except UserbotLoginError as exc:
-            await message.answer(f"❌ {html.escape(str(exc))}\nTelefon raqamini qayta kiriting yoki /cancel.")
-            return
-        finally:
-            phone = ""
-        await state.set_state(AdminFlow.userbot_code)
-        await message.answer(
-            "📨 Telegram tasdiqlash kodi yuborildi. Kodni yuboring; xabar qabul qilingach o'chiriladi.\n"
-            "/cancel — bekor qilish"
-        )
-
-    @router.message(AdminFlow.userbot_code, F.text & ~F.text.startswith("/"))
-    async def receive_userbot_code(message: Message, state: FSMContext) -> None:
-        if not await account_login_owner(message, state):
-            return
-        code = message.text or ""
-        await delete_sensitive_message(message)
-        try:
-            authorized = await userbot.complete_login_code(code)
-        except UserbotLoginError as exc:
-            await message.answer(f"❌ {html.escape(str(exc))}\nYangi kodni yuboring yoki /cancel.")
-            return
-        finally:
-            code = ""
-        if not authorized:
-            await state.set_state(AdminFlow.userbot_password)
-            await message.answer(
-                "🔐 Telegram akkauntida 2FA yoqilgan. Endi 2FA parolingizni yuboring.\n"
-                "Xabar qabul qilingach o'chiriladi. /cancel — bekor qilish"
-            )
-            return
-        await state.clear()
-        await message.answer(
-            f"✅ <b>Telegram Userbot ulandi:</b> @{html.escape(userbot.username or 'user')}\n"
-            "Sessiya shifrlanib server bazasida saqlandi. Keyingi restartlarda avtomatik ulanadi."
-        )
-
-    @router.message(AdminFlow.userbot_password, F.text & ~F.text.startswith("/"))
-    async def receive_userbot_password(message: Message, state: FSMContext) -> None:
-        if not await account_login_owner(message, state):
-            return
-        password = message.text or ""
-        await delete_sensitive_message(message)
-        try:
-            await userbot.complete_login_password(password)
-        except UserbotLoginError as exc:
-            await message.answer(f"❌ {html.escape(str(exc))}\n2FA parolini qayta yuboring yoki /cancel.")
-            return
-        finally:
-            password = ""
-        await state.clear()
-        await message.answer(
-            f"✅ <b>Telegram Userbot ulandi:</b> @{html.escape(userbot.username or 'user')}\n"
-            "Sessiya shifrlanib server bazasida saqlandi."
-        )
-
-    @router.message(Command("cancel"))
-    async def cancel_account_login(message: Message, state: FSMContext) -> None:
-        current = await state.get_state()
-        if current:
-            if any(
-                key in current
-                for key in ("userbot_phone", "userbot_code", "userbot_password")
-            ):
-                await userbot.cancel_login()
-            await state.clear()
-            await message.answer("Joriy admin jarayoni bekor qilindi.")
 
     @router.message(AdminFlow.add_admin, F.text)
     async def receive_admin_id(message: Message, state: FSMContext) -> None:

@@ -203,6 +203,9 @@ class Database:
         )
         return str(row["value"]) if row else default
 
+    async def delete_setting(self, key: str) -> None:
+        await self._execute("DELETE FROM settings WHERE key=?", (key,))
+
     async def add_channel(
         self,
         chat_id: str,

@@ -55,6 +55,15 @@ class DatabaseDownloadIdTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("qayta ishga tush", values[queued_id][1].lower())
         self.assertEqual(values[success_id][0], "success")
 
+    async def test_delete_setting_removes_only_requested_key(self):
+        await self.database.set_setting("telegram_userbot.session.v2", "encrypted-session")
+        await self.database.set_setting("mandatory_subscription", "1")
+
+        await self.database.delete_setting("telegram_userbot.session.v2")
+
+        self.assertEqual(await self.database.get_setting("telegram_userbot.session.v2"), "")
+        self.assertEqual(await self.database.get_setting("mandatory_subscription"), "1")
+
     async def test_recent_errors_and_platform_statistics(self):
         download_id = await self.database.start_download(5, "instagram", "media")
         await self.database.finish_download(download_id, "failed", "public link unavailable")

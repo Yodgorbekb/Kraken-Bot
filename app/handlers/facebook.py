@@ -32,7 +32,7 @@ from app.services.facebook_cookies import (
     FacebookCookieManager,
     render_facebook_status_html,
 )
-from app.services.userbot_delivery import RecipientNotKnown, UserbotDelivery, UserbotNotReady
+from app.services.bot_api_delivery import BotAPIDelivery, BotAPIDeliveryError
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ async def _deliver_facebook(
     info: FacebookInfo,
     recipient_id: int,
     settings: Settings,
-    userbot: UserbotDelivery,
+    delivery: BotAPIDelivery,
 ) -> int:
     sent = 0
     total = len(media.paths)
@@ -77,17 +77,17 @@ async def _deliver_facebook(
 
         if size_mb > settings.bot_upload_limit_mb:
             try:
-                await userbot.send_file(
+                await delivery.send_file(
                     recipient_id,
                     path,
                     _with_signature(caption, settings),
                 )
                 sent += 1
                 continue
-            except (RecipientNotKnown, UserbotNotReady) as exc:
+            except BotAPIDeliveryError as exc:
                 raise FacebookDownloadError(
-                    "Katta Facebook faylini yuborish uchun Userbot akkaunti tayyor emas "
-                    "yoki foydalanuvchi yordamchi akkaunt bilan suhbatni boshlamagan."
+                    "Katta Facebook faylini yuborish uchun Local Bot API server sozlanmagan "
+                    "yoki fayl hajmi belgilangan limitdan oshgan."
                 ) from exc
 
         if ext in IMAGE_EXTENSIONS and size_mb <= 9:
@@ -121,7 +121,7 @@ async def queue_facebook_download(
     info: FacebookInfo,
     *,
     settings: Settings,
-    userbot: UserbotDelivery,
+    delivery: BotAPIDelivery,
     download_queue: DownloadQueue,
     database: Database,
     cookies: FacebookCookieManager | None = None,
@@ -208,7 +208,7 @@ async def queue_facebook_download(
                 info,
                 user_id,
                 settings,
-                userbot,
+                delivery,
             )
             if sent == 0:
                 raise FacebookDownloadError("Facebook havolasidan yuboriladigan media topilmadi.")

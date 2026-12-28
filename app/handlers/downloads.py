@@ -39,7 +39,7 @@ from app.services.instagram import (
 from app.services.instagram_cookies import InstagramCookieManager
 from app.services.youtube_cookies import YouTubeCookieManager
 from app.services.subscription import build_subscription_keyboard, check_user_subscription
-from app.services.userbot_delivery import RecipientNotKnown, UserbotDelivery, UserbotNotReady
+from app.services.bot_api_delivery import BotAPIDelivery, BotAPIDeliveryError
 import json
 import subprocess
 
@@ -439,14 +439,14 @@ async def _deliver_youtube(
     kind: str,
     recipient_id: int,
     settings: Settings,
-    userbot: UserbotDelivery,
+    delivery: BotAPIDelivery,
 ) -> None:
     size_mb = media.path.stat().st_size / (1024 * 1024)
     title = info.title[:180]
     if size_mb > settings.bot_upload_limit_mb:
         try:
             await _send_telegram_with_retry(
-                lambda: userbot.send_file(
+                lambda: delivery.send_file(
                     recipient_id,
                     media.path,
                     _with_signature(title, settings),
@@ -456,12 +456,10 @@ async def _deliver_youtube(
                 lambda: message.answer("✅ Katta fayl yuborildi.")
             )
             return
-        except RecipientNotKnown as exc:
+        except BotAPIDeliveryError as exc:
             raise MediaDownloadError(
-                "Katta faylni yuborishdan oldin yordamchi akkaunt bilan suhbatni boshlash kerak."
+                "Katta fayl yuborish uchun Local Bot API server sozlanmagan yoki fayl limiti oshgan."
             ) from exc
-        except UserbotNotReady as exc:
-            raise MediaDownloadError("Katta fayl yuborish uchun Userbot akkaunti tayyor emas.") from exc
 
     if kind == AUDIO_ACTION:
         await _send_telegram_with_retry(
@@ -524,7 +522,7 @@ async def _deliver_instagram(
     info: InstagramInfo,
     recipient_id: int,
     settings: Settings,
-    userbot: UserbotDelivery,
+    delivery: BotAPIDelivery,
 ) -> int:
     """Deliver downloaded Instagram photos/videos without optional song features."""
     sent = 0
@@ -539,17 +537,17 @@ async def _deliver_instagram(
         size_mb = path.stat().st_size / (1024 * 1024)
         if size_mb > settings.bot_upload_limit_mb:
             try:
-                await userbot.send_file(
+                await delivery.send_file(
                     recipient_id,
                     path,
                     _with_signature(caption, settings),
                 )
                 sent += 1
                 continue
-            except (RecipientNotKnown, UserbotNotReady) as exc:
+            except BotAPIDeliveryError as exc:
                 raise InstagramDownloadError(
-                    "Katta Instagram faylini yuborish uchun Userbot akkaunti tayyor emas "
-                    "yoki foydalanuvchi yordamchi akkaunt bilan suhbatni boshlamagan."
+                    "Katta Instagram faylini yuborish uchun Local Bot API server sozlanmagan "
+                    "yoki fayl hajmi belgilangan limitdan oshgan."
                 ) from exc
 
         if extension in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
@@ -600,7 +598,7 @@ async def _deliver_instagram(
 
 def register_handlers(
     settings: Settings,
-    userbot: UserbotDelivery,
+    delivery: BotAPIDelivery,
     download_queue: DownloadQueue,
     database: Database,
     instagram_cookies: InstagramCookieManager | None = None,
@@ -690,7 +688,7 @@ def register_handlers(
                     info,
                     user_id,
                     settings,
-                    userbot,
+                    delivery,
                 )
                 if sent == 0:
                     raise InstagramDownloadError("Instagram postidan yuboriladigan media topilmadi.")
@@ -781,19 +779,40 @@ def register_handlers(
 
     @router.message(CommandStart())
     async def start(message: Message) -> None:
-        if message.from_user:
-            await database.record_user(
-                message.from_user.id,
-                message.from_user.username,
-                message.from_user.first_name,
-            )
-        if not await _require_subscription(message, settings, database):
+        if not message.from_user:
             return
-        await message.answer(
+
+        user = message.from_user
+        await database.record_user(user.id, user.username, user.first_name)
+        saved_language = await database.get_setting(f"lang:{user.id}", "")
+        has_language = saved_language in {"uz", "ru", "en"}
+        if not has_language:
+            # Save English as the default on first start. The user can still
+            # choose another language below or later with /lang.
+            await database.set_setting(f"lang:{user.id}", "en")
+
+        welcome = (
             "<b>TortibOl Bot</b> ga xush kelibsiz!\n\n"
             "YouTube, Instagram, Facebook yoki Pinterest media havolasini yuboring.\n"
             "Tilni o'zgartirish: /lang"
         )
+        if not has_language:
+            builder = InlineKeyboardBuilder()
+            builder.button(text="🇺🇿 O'zbekcha", callback_data="lang:uz")
+            builder.button(text="🇷🇺 Русский", callback_data="lang:ru")
+            builder.button(text="🇬🇧 English", callback_data="lang:en")
+            builder.adjust(1)
+            await message.answer(
+                welcome + "\n\nTilni tanlang (ixtiyoriy). Tanlamasangiz, standart til English bo'ladi.",
+                reply_markup=builder.as_markup(),
+            )
+            # Keep the existing mandatory-subscription gate active.
+            await _require_subscription(message, settings, database)
+            return
+
+        if not await _require_subscription(message, settings, database):
+            return
+        await message.answer(welcome)
 
     @router.message(Command("help"))
     async def help_command(message: Message) -> None:
@@ -871,7 +890,7 @@ def register_handlers(
                     url,
                     fb_info,
                     settings=settings,
-                    userbot=userbot,
+                    delivery=delivery,
                     download_queue=download_queue,
                     database=database,
                     cookies=facebook_cookies,
@@ -894,7 +913,7 @@ def register_handlers(
                     url,
                     pin_info,
                     settings=settings,
-                    userbot=userbot,
+                    delivery=delivery,
                     download_queue=download_queue,
                     database=database,
                 )
@@ -1047,7 +1066,7 @@ def register_handlers(
                     kind,
                     request.user_id,
                     settings,
-                    userbot,
+                    delivery,
                 )
                 await database.finish_download(db_id, "success")
                 await status.delete()

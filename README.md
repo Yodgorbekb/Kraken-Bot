@@ -1,145 +1,161 @@
 # TortibOl Bot
 
-TortibOl Bot is an aiogram-based Telegram media downloader. Instagram extraction is accountless: no Meta App ID/Secret, Instagram password, Instagram cookies, session IDs, proxy rotation, or donor-account pool are used.
+TortibOl Bot — aiogram asosidagi media yuklab beruvchi Telegram bot. Ushbu versiyada katta fayllar **Telegram Local Bot API server** orqali, botning o'z tokeni bilan yuboriladi. Telethon userbot, telefon raqami, SMS/Telegram login kodi, 2FA paroli yoki shaxsiy akkaunt sessiyasi talab qilinmaydi.
 
-## Features
+## Asosiy imkoniyatlar
 
-- **YouTube:** quality selection and MP3 audio extraction.
-- **Instagram public media:** self-hosted Cobalt (optional) → gallery-dl → yt-dlp video fallback. Supports media types that the selected public extractor can access, including public Reels, photo/video posts and mixed carousels.
-- **Song recognition:** ShazamIO identifies a sample from a delivered video; SoundCloud results show available originals/remixes. A track can be downloaded only when its uploader enables downloads.
-- **Telegram Userbot:** used only for sending large files. Its Telethon StringSession is encrypted in SQLite.
-- **Media signature:** delivered media captions include the BOT_USERNAME configured in the environment.
-- **Progress:** one hourglass status message, updated no more than once every five seconds.
-- **Fair queue:** round-robin scheduling between users, separate lightweight recognition workers, and a bounded disk-space wait.
-- **Admin panel:** stats, users, downloads, Userbot, mandatory subscription, channel/admin management, broadcast and Cobalt settings.
+- **YouTube:** video sifatini tanlash va MP3 audio ajratib olish.
+- **Instagram:** ochiq postlar, Reels, rasm/video va carousel uchun Cobalt (ixtiyoriy), gallery-dl va yt-dlp fallback oqimi. Login talab qiladigan private kontent ochilmaydi.
+- **Facebook va Pinterest:** mavjud yuklash adapterlari va media yuborish oqimi.
+- **Katta fayllar:** Local Bot API server orqali 1 900 MB gacha ilova limiti. Telegram Local Bot API'ning hujjatlashtirilgan yuqori chegarasi 2 000 MB.
+- **Tillar:** birinchi `/start` bosilganda o'zbek, rus yoki ingliz tilini tanlash. Tanlamasa English standart til bo'ladi. Tanlov SQLite bazasida saqlanadi; keyin `/lang` bilan o'zgartirish mumkin.
+- **Admin panel:** statistika, foydalanuvchilar, yuklashlar, majburiy obuna, kanal/admin boshqaruvi, e'lon yuborish, Local Bot API holati va Cobalt sozlamalari.
+- **Navbat:** foydalanuvchilar o'rtasida navbatni adolatli taqsimlash, progress indikatori va qayta ishga tushganda eskirgan ishlarni tiklash/tozalash.
 
-## Local setup
+## Muhim: Local Bot API nimani o'zgartiradi?
 
-Requirements: Python 3.12+, FFmpeg, Node.js 22+ (for full YouTube extraction), and a working network connection.
+Telegram'ning oddiy cloud Bot API serveri orqali bot odatda 50 MB gacha fayl yuklaydi. O'z serveringizdagi Local Bot API esa fayllarni 2 000 MB gacha yuklashga va fayllarni hajm cheklovisiz yuklab olishga ruxsat beradi. <https://core.telegram.org/bots/api#using-a-local-bot-api-server>
 
-    cd ~/MAIN/telegram-bot/Downloader_bot
-    source .venv/bin/activate
-    pip install -r requirements.txt
-    python run.py
+Bu userbot emas: media foydalanuvchiga **bot chatining o'zidan** yuboriladi. Foydalanuvchi bot bilan avval `/start` orqali suhbatni boshlagan bo'lishi kerak.
 
-### Environment variables
+Local Bot API serverni ishga tushirish uchun `TELEGRAM_API_ID` va `TELEGRAM_API_HASH` kerak bo'ladi. Ularni Telegram'ning <https://my.telegram.org> ilova sozlamalaridan olish uchun Telegram akkauntiga kirish talab etiladi. Lekin bu identifikatorlar userbot sessiyasi emas: bot ishga tushganda shaxsiy akkauntga login qilmaydi, telefon raqami/kod/2FA so'ramaydi va shaxsiy akkaunt sessiyasini saqlamaydi. Bot API so'rovlari faqat `BOT_TOKEN` bilan bajariladi. Rasmiy server qo'llanmasi: <https://github.com/tdlib/telegram-bot-api#usage>.
 
-Copy .env.example to .env and fill in your Telegram bot and Userbot settings.
+## O'rnatish
 
-    BOT_TOKEN=
-    ADMIN_IDS=
+### 1. Loyihani tayyorlash
 
-    DATABASE_PATH=data/tortibol.sqlite3
-    DOWNLOAD_DIR=downloads
-    MAX_DOWNLOAD_MB=1800
-    MAX_DURATION_MINUTES=240
-    BOT_UPLOAD_LIMIT_MB=49
+```bash
+cp .env.example .env
+nano .env
+```
 
-    DOWNLOAD_WORKERS=3
-    METADATA_WORKERS=6
-    RECOGNITION_WORKERS=4
-    MIN_FREE_DISK_MB=512
-    DOWNLOAD_WAIT_SECONDS=60
+`.env` ichiga quyidagilarni kiriting:
 
-    USERBOT_ENABLED=false
-    USERBOT_API_ID=
-    USERBOT_API_HASH=
-    USERBOT_SESSION=sessions/tortibol_userbot
-    USERBOT_MAX_FILE_MB=1900
-    USERBOT_CONCURRENCY=2
+```dotenv
+BOT_TOKEN=BotFather_token
+ADMIN_IDS=telegram_user_id
+BOT_USERNAME=@TortibOlBot
 
-    SESSION_VAULT_KEY=
-    BOT_USERNAME=@TortibOlBot
+TELEGRAM_API_ID=your_api_id
+TELEGRAM_API_HASH=your_api_hash
+LOCAL_BOT_API_URL=http://127.0.0.1:8081
+LOCAL_BOT_API_MAX_UPLOAD_MB=1900
+LOCAL_BOT_API_CONCURRENCY=2
+```
 
-    COBALT_API_URL=
-    COBALT_API_KEY=
+`TELEGRAM_API_ID` va `TELEGRAM_API_HASH` Local Bot API server jarayoniga kerak. Bot foydalanuvchi akkauntini ulash shart emas.
 
-SESSION_VAULT_KEY encrypts the Telegram Userbot session stored in SQLite. Keep it stable across restarts and deploys. If blank, the bot derives the key from BOT_TOKEN; changing the bot token then requires Telegram Userbot login again.
+### 2. Bir martalik cloud Bot API'dan chiqish
 
-BOT_USERNAME is appended to delivered media captions. Change it to the bot's public username.
+Bot avval `https://api.telegram.org` serveridan foydalangan bo'lsa, Telegram rasmiy ko'rsatmasiga ko'ra lokal serverga o'tishdan oldin `logOut` metodini bir marta chaqirish kerak.
 
-COBALT_API_URL is optional. Leave it blank to use the direct gallery-dl / yt-dlp public extractors. If you configure Cobalt, use an instance that you own or are explicitly authorized to use. If it requires API authentication, set COBALT_API_KEY in .env/server Variables; do not send the key in a Telegram chat.
+1. Eski bot jarayonini to'xtating.
+2. `.env` ichida `BOT_TOKEN` to'g'ri ekanini tekshiring.
+3. Quyidagi skriptni **faqat bir marta** ishga tushiring:
 
-## Instagram accountless architecture
+```bash
+python scripts/logout_cloud_bot_api.py
+```
 
-No Meta Developer app is required. No Instagram login or cookies are collected.
+Skript `LOGOUT` tasdig'ini so'raydi. Bu amal botni cloud Bot API serveridan chiqaradi; uni oddiy har bir restartda qayta ishga tushirmang.
 
-1. **Self-hosted Cobalt (optional):** used first when configured. Official Cobalt documentation lists Instagram photo and video support, including Reels and multi-item posts.
-2. **gallery-dl:** handles public photo posts and mixed photo/video carousels.
-3. **yt-dlp fallback:** used for public video/Reel links when gallery-dl produces no media.
-4. If an extractor returns some carousel items and fails on another, successfully downloaded public items are retained and the user receives a partial-download warning.
+### 3. Docker Compose orqali bot va Local Bot API serverini ishga tushirish
 
-The bot does not use private-account cookies, account pools, rotating proxies, browser sessions, private GraphQL endpoints, or login-required access. Instagram may still return 401/403/429 for public-looking URLs, and Stories/Highlights may require an authenticated Instagram session. Such links are reported as inaccessible rather than bypassed. This is not a guarantee that every Instagram post, Story or Highlight can be downloaded.
+Docker va Docker Compose o'rnatilgan bo'lishi kerak:
 
-### Self-hosted Cobalt
+```bash
+docker compose up -d --build
+docker compose logs -f bot
+```
 
-Cobalt's API is not a general public API; its maintainers recommend running your own instance or receiving explicit access from an instance owner. See:
+`docker-compose.yml` ikkita xizmatni ishga tushiradi:
 
-- Project and supported services: https://github.com/imputnet/cobalt
-- API request/response documentation: https://github.com/imputnet/cobalt/blob/main/docs/api.md
-- Self-hosting guide: https://github.com/imputnet/cobalt/tree/main/docs
+- `telegram-bot-api` — Local Bot API server, `--local` rejimida.
+- `bot` — TortibOl Bot dasturi.
 
-Run Cobalt on a server with enough memory and CPU for media processing. Then open the TortibOl bot:
+Local Bot API server ma'lumotlari Docker volume'da, botning SQLite bazasi esa `./data`, yuklangan media esa `./downloads` papkalarida saqlanadi. Shu sababli mavjud loyihadagi standart `data/tortibol.sqlite3` bazasi va yuklamalar saqlanib qoladi. API server porti host kompyuterda faqat `127.0.0.1:8081` manziliga bog'langan; bot konteyneri esa ichki Docker tarmog'idagi `http://telegram-bot-api:8081` manzilidan foydalanadi.
 
-/admin → **Instagram public downloader** → **Cobalt server URL kiritish**
+To'xtatish:
 
-Enter the base URL of your own Cobalt API, for example:
+```bash
+docker compose down
+```
 
-    https://cobalt.example.com
+`docker compose down -v` faqat Local Bot API serverining Docker volume ma'lumotlarini ham o'chiradi. Botning `./data` bazasi va `./downloads` fayllari host papkalarida qoladi; ularni qo'lda o'chirmang.
 
-The bot tests the Cobalt root endpoint before saving the URL. It does not automatically deploy Cobalt for you. On a small laptop or a low-memory bot container, running Cobalt in the same container may be too resource-intensive; use a separately managed instance.
+### 4. Botni Docker'siz, host tizimida ishlatish
 
-## Telegram Userbot
+Local Bot API konteynerini alohida ishga tushiring:
 
-The Telegram Userbot is separate from Instagram. It is used to deliver large files that exceed the Bot API upload limit.
+```bash
+docker compose up -d telegram-bot-api
+```
 
-1. Open /admin → **Telegram Userbot**.
-2. Choose account login.
-3. Enter the phone number in international format.
-4. Enter the Telegram code.
-5. If Telegram asks for 2FA, enter that password.
+`.env` ichida `LOCAL_BOT_API_URL=http://127.0.0.1:8081` bo'lishi kerak. Keyin:
 
-Where Telegram permits, the bot deletes incoming login-code/password messages after receipt and does not write their values to application logs. The Telethon StringSession is encrypted in SQLite. Keep USERBOT_API_ID and USERBOT_API_HASH in .env/server Variables; never send them or the session string in chat.
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python run.py
+```
 
-USERBOT_CONCURRENCY controls simultaneous Userbot uploads (default 2). Large video uploads use ffprobe metadata and an FFmpeg thumbnail when available; Telegram FloodWait responses are handled with a bounded retry.
+Tizimda FFmpeg va YouTube formatlarini to'liq olish uchun Node.js 22+ bo'lishi tavsiya qilinadi.
+
+## Sozlamalar
+
+| O'zgaruvchi | Vazifasi | Standart |
+|---|---|---:|
+| `BOT_TOKEN` | BotFather tokeni | Majburiy |
+| `ADMIN_IDS` | Vergul bilan ajratilgan admin Telegram ID'lari | Bo'sh |
+| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Local Bot API server ilova identifikatorlari | Majburiy (Local API uchun) |
+| `LOCAL_BOT_API_URL` | Bot foydalanadigan Local Bot API manzili | Bo'sh |
+| `LOCAL_BOT_API_MAX_UPLOAD_MB` | Ilova ruxsat beradigan katta faylning maksimal hajmi | 1900 |
+| `BOT_UPLOAD_LIMIT_MB` | Katta fayl yuborish oqimiga o'tish chegarasi | 49 |
+| `MAX_DOWNLOAD_MB` | Bitta yuklab olinadigan fayl uchun limit | 1800 |
+| `DOWNLOAD_WORKERS` | Parallel yuklash ishchilari | 3 |
+| `METADATA_WORKERS` | Havola metadata tekshirish ishchilari | 6 |
+| `LOCAL_BOT_API_CONCURRENCY` | Parallel katta fayl yuborish soni | 2 |
+| `MIN_FREE_DISK_MB` | Diskda saqlanishi kerak bo'lgan minimal bo'sh joy | 512 |
+| `DOWNLOAD_WAIT_SECONDS` | Disk joyi bo'shashishini kutish chegarasi | 60 |
+| `SESSION_VAULT_KEY` | Sayt cookie'larini SQLite'da shifrlash kaliti | Bo'sh bo'lsa BOT_TOKEN'dan hosil qilinadi |
+| `COBALT_API_URL` | Ixtiyoriy, o'zingiz boshqaradigan Cobalt API | Bo'sh |
+| `COBALT_API_KEY` | Cobalt server API kaliti (kerak bo'lsa) | Bo'sh |
+
+`LOCAL_BOT_API_MAX_UPLOAD_MB` 1 900 MB bilan cheklangan — bu Telegram hujjatlashtirgan 2 000 MB chegarasidan xavfsizroq zaxira qoldiradi. `MAX_DOWNLOAD_MB` ham server diskida joy yetarli bo'lishiga qarab moslanishi kerak.
+
+## Til tanlash oqimi
+
+- Birinchi `/start`: bot salomlashadi va til tugmalarini chiqaradi.
+- Foydalanuvchi `O'zbekcha`, `Русский` yoki `English` ni tanlasa, tanlov bazaga yoziladi.
+- Foydalanuvchi tugmani tanlamasdan havola yuborsa, xabarlar English tilida ko'rsatiladi.
+- Keyingi `/start` da saqlangan til ishlatiladi. Tilni almashtirish uchun `/lang` buyrug'i mavjud.
 
 ## Admin panel
 
-Open /admin in the bot's private chat.
+Bot bilan shaxsiy chatda `/admin` buyrug'ini yuboring.
 
-- **Instagram public downloader:** set, test and remove your self-hosted Cobalt URL.
-- **Telegram Userbot:** connect, inspect and disconnect the large-file delivery account.
-- **Downloads:** review download statistics and queue state.
-- **Subscription / Channels / Admins:** manage access requirements and administrators.
-- **Broadcast:** send announcements to bot users.
+- **Local Bot API server:** konfiguratsiyada URL bor-yo'qligini va katta fayl hajmi limitini ko'rsatadi. Serverning o'zi Docker Compose yoki alohida xizmat sifatida boshqariladi.
+- **Instagram:** cookie boshqaruvi va public downloader uchun Cobalt sozlamalari.
+- **YouTube / Facebook:** platforma cookie va tegishli sozlamalari.
+- **Majburiy obuna / Kanallar / Adminlar:** kirish talablarini boshqarish.
+- **Broadcast:** foydalanuvchilarga xabar yuborish.
 
-## Queue and recovery
+## Ma'lumotlar va xavfsizlik
 
-- Download jobs are scheduled FIFO within each user and round-robin between users, so one user cannot place all other users behind a long batch.
-- Song recognition and SoundCloud lookup use a separate lightweight queue.
-- Each download reserves a conservative disk estimate instead of reserving twice the maximum configured file size. If disk space does not become available within DOWNLOAD_WAIT_SECONDS, the job fails with a clear message instead of waiting forever.
-- At startup, old queued/running database rows are marked failed and stale tortibol-* temporary directories are removed.
-- The queues are in-memory and process-local. They do not survive a process crash; stale database rows are recovered on the next start. Multi-replica operation requires a shared job broker and storage.
+- Eski versiyadagi shifrlangan `telegram_userbot.session.v2` va akkaunt nomi sozlamalari yangi versiyaning ilk ishga tushishida bazadan olib tashlanadi. Boshqa foydalanuvchi/admin/kanal sozlamalari saqlanadi.
+- Oldingi Telethon `.session` fayli kompyuteringizda qolgan bo'lsa, u yangi kod tomonidan ishlatilmaydi; uni qo'lda o'chiring. Avval ulangan shaxsiy akkaunt sessiyasini ham Telegram ilovasidagi **Settings → Devices** bo'limidan yakunlang.
+- `.env`, cookie fayllari, SQLite bazasi, yuklangan media va Local Bot API ma'lumotlari repozitoriyga yuborilmasligi kerak.
+- `SESSION_VAULT_KEY` qiymatini deploylar orasida bir xil saqlang; o'zgartirish cookie'larni qayta ochishga to'sqinlik qilishi mumkin.
+- Instagram/Facebook/YouTube cookie'lari faqat tegishli platformadagi ruxsat etilgan kontentni olish uchun ishlatiladi. Private kontentga kirish yoki platforma cheklovlarini aylanib o'tish kafolatlanmaydi.
+- Bot tokeni va API HASH'ni hech kimga yubormang va Git'ga commit qilmang.
+- Local Bot API HTTP ishlatadi. Serverni internetga ochmang; masofadan foydalanish zarur bo'lsa, xavfsiz tarmoq va TLS reverse proxy bilan himoyalang.
 
-## Deploying to Railway or another server
+## Tekshirish
 
-Use the included Dockerfile. It installs FFmpeg, Node.js 22 and Python requirements.
+```bash
+python -m compileall -q app tests
+python -m pytest -q
+```
 
-For Railway:
-
-1. Deploy using the Dockerfile.
-2. Add a persistent volume mounted at /data.
-3. Set DATABASE_PATH=/data/tortibol.sqlite3 and DOWNLOAD_DIR=/data/downloads.
-4. Copy the same stable SESSION_VAULT_KEY to Railway Variables.
-5. Set BOT_TOKEN, ADMIN_IDS, Userbot credentials and BOT_USERNAME.
-6. If using Cobalt, set COBALT_API_URL and (when required) COBALT_API_KEY.
-
-Environment variables alone do not persist SQLite data. Without a persistent volume, the Userbot session and admin settings may disappear when the container is replaced. Keep the same volume and encryption key across redeploys.
-
-.gitignore and .dockerignore exclude .env, SQLite databases, downloads, session files and Python caches. Do not commit data/tortibol.sqlite3 or session files to GitHub.
-
-## Current platform coverage
-
-- Implemented: YouTube and Instagram public-media pipelines.
-- Not implemented in this version: Facebook, Pinterest, TikTok and Spotify adapters.
-- Private Instagram accounts and login-required content are not supported.
+Yuklash va yuborish imkoniyati real Telegram bot tokeni, Local Bot API serveri va tarmoq sharoitiga bog'liq. Avval kichik fayl, keyin 50 MB dan katta test fayl bilan tekshiring.
